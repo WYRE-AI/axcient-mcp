@@ -31,8 +31,9 @@
   "author": "WYRE Technology",
   "license": "Apache-2.0",
   "dependencies": {
+    "@hono/node-server": "^2.1.6",
     "@modelcontextprotocol/node": "^2.1.2",
-    "@modelcontextprotocol/server": "^2.0.0-beta.5",
+    "@modelcontextprotocol/server": "^2.4.0",
     "@wyre-technology/node-axcient": "^1.0.0"
   },
   "devDependencies": {
