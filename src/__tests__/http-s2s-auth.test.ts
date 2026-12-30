@@ -35,6 +35,7 @@ const HEADER_API_KEY = "header-api-key-do-not-log";
 
 const ENV_KEYS = [
   "CONDUIT_S2S_SECRET",
+  "CORS_ALLOWED_ORIGINS",
   "MCP_ALLOW_INSECURE_DEV",
   "MCP_HTTP_PORT",
   "MCP_HTTP_HOST",
@@ -75,6 +76,7 @@ interface HttpResult {
   status: number;
   body: string;
   contentType: string;
+  headers: import("node:http").IncomingHttpHeaders;
 }
 
 function sendHttp(options: {
@@ -98,6 +100,7 @@ function sendHttp(options: {
         res.on("data", (chunk: Buffer) => chunks.push(chunk));
         res.on("end", () => {
           resolve({
+            headers: res.headers,
             status: res.statusCode ?? 0,
             body: Buffer.concat(chunks).toString("utf8"),
             contentType: String(res.headers["content-type"] ?? ""),
@@ -184,6 +187,7 @@ beforeEach(() => {
   process.env.MCP_HTTP_HOST = "127.0.0.1";
   process.env.LOG_LEVEL = "error";
   delete process.env.CONDUIT_S2S_SECRET;
+  delete process.env.CORS_ALLOWED_ORIGINS;
   delete process.env.MCP_ALLOW_INSECURE_DEV;
   delete process.env.AUTH_MODE;
   delete process.env.AXCIENT_API_KEY;
@@ -335,6 +339,54 @@ describe("HTTP startup", () => {
   });
 });
 
+describe("HTTP CORS hardening", () => {
+  const allowlist = "https://claude.ai, https://example.com";
+
+  beforeEach(() => {
+    process.env.CONDUIT_S2S_SECRET = S2S_SECRET;
+    process.env.AUTH_MODE = "gateway";
+  });
+
+  it.each([
+    [undefined, "https://claude.ai", undefined],
+    ["   ", "https://claude.ai", undefined],
+    [allowlist, undefined, undefined],
+    [allowlist, "https://claude.ai", "https://claude.ai"],
+    [allowlist, "https://example.com", "https://example.com"],
+    [allowlist, "https://evil.example", undefined],
+    [allowlist, "https://Claude.ai", undefined],
+    ["*", "*", undefined],
+    ["*", "https://claude.ai", undefined],
+  ])("checks allowlist %s against Origin %s on /health", async (list, origin, expected) => {
+    if (list !== undefined) process.env.CORS_ALLOWED_ORIGINS = list;
+    const { port } = await listen();
+    const { status, headers } = await sendHttp({
+      port,
+      method: "GET",
+      path: "/health",
+      headers: origin ? { origin } : {},
+    });
+    expect(status).toBe(200);
+    expect(headers["access-control-allow-origin"]).toBe(expected);
+    const vary = headers.vary?.toLowerCase().split(",").map((field) => field.trim()) ?? [];
+    expect(vary.filter((field) => field === "origin")).toHaveLength(list?.trim() ? 1 : 0);
+  });
+
+  it.each([
+    ["OPTIONS", "/mcp", 204],
+    ["POST", "/mcp", 401],
+    ["GET", "/missing", 404],
+  ] as const)("echoes listed origins on %s %s (%i)", async (method, path, status) => {
+    process.env.CORS_ALLOWED_ORIGINS = allowlist;
+    const { port } = await listen();
+    const origin = "https://claude.ai";
+    const result = await sendHttp({ port, method, path, headers: { origin } });
+    expect(result.status).toBe(status);
+    expect(result.headers["access-control-allow-origin"]).toBe(origin);
+    expect(result.headers.vary).toBe("Origin");
+  });
+});
+
 describe("HTTP /mcp authentication", () => {
   beforeEach(() => {
     process.env.CONDUIT_S2S_SECRET = S2S_SECRET;
@@ -411,6 +463,7 @@ describe("HTTP /mcp authentication", () => {
   });
 
   it("accepts a valid S2S header plus the credential header and uses that credential", async () => {
+    process.env.CORS_ALLOWED_ORIGINS = "https://claude.ai";
     const logs = captureStderr();
     const server = await listen();
     try {
@@ -419,12 +472,15 @@ describe("HTTP /mcp authentication", () => {
         method: "POST",
         path: "/mcp",
         headers: mcpHeaders({
+          origin: "https://claude.ai",
           "x-gateway-s2s": mintS2sHeader(S2S_SECRET),
           "x-axcient-api-key": HEADER_API_KEY,
         }),
         body: toolsList,
       });
       expect(listed.status).toBe(200);
+      expect(listed.headers["access-control-allow-origin"]).toBe("https://claude.ai");
+      expect(listed.headers.vary).toContain("Origin");
       const listPayload = parseMcpBody(listed) as { result?: { tools?: Array<{ name?: string }> } };
       expect(listPayload.result?.tools?.some((tool) => tool.name === "axcient_get_organization")).toBe(true);
       expect(listed.body).not.toContain(S2S_SECRET);

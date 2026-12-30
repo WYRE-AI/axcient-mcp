@@ -24,6 +24,7 @@ Copy [`.env.example`](.env.example). Leave `CONDUIT_S2S_SECRET` empty in that fi
 | `CONDUIT_S2S_SECRET` | Yes for HTTP | Service-to-service secret. The HTTP server logs an error and exits non-zero when this is empty or a known placeholder. Compose will not start without it. Never commit a real value. Generate one with `openssl rand -hex 32`. |
 | `MCP_ALLOW_INSECURE_DEV` | No | Set to `1` only for local development to start HTTP without `CONDUIT_S2S_SECRET`. The process logs a warning, does not enforce `X-Gateway-S2S`, and binds `127.0.0.1` only. A wider `MCP_HTTP_HOST` is ignored. A placeholder secret is still refused. |
 | `MCP_HTTP_HOST` | No | Bind address when a real `CONDUIT_S2S_SECRET` is set. Defaults to `127.0.0.1`. The container image sets `0.0.0.0`. |
+| `CORS_ALLOWED_ORIGINS` | No | Comma-separated exact origins, such as `https://claude.ai, https://example.com`. HTTP echoes a browser’s `Origin` only for a case-sensitive match. By default, it sends no `Access-Control-Allow-Origin` header. |
 | `MCP_HTTP_PORT` | No | HTTP port. Defaults to `8080`. |
 
 `/health` and `/healthz` stay unauthenticated and do not read credentials.
